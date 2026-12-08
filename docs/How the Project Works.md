@@ -2,20 +2,20 @@
 
 Dec 8, 2026 · Ashen
 
-The project is a .NET 10 solution with three services: UsersService and OrdersService talk to each other directly, over REST by default and over GraphQL on a demo endpoint, and a GraphQL gateway lets clients fetch users and orders together in one query.
+The project is a .NET 10 solution with three services: UsersService and OrdersService talk to each other directly, over REST by default and over GraphQL on a demo endpoint, and a gateway lets clients fetch users and orders either with one GraphQL query or with plain REST calls.
 
 ## At a glance
 
 ```mermaid
 flowchart TB
-  C["Client (Postman, app)"] -->|GraphQL query| GW["GraphQL gateway<br/>GraphQL POC project, port 4000"]
+  C["Client (Postman, app)"] -->|"GraphQL /graphql or REST /api"| GW["Gateway (GraphQL + REST)<br/>GraphQL POC project, port 4000"]
   GW -->|REST| U["UsersService :4001<br/>REST GET /users/:id<br/>GraphQL POST /graphql"]
   GW -->|REST| O["OrdersService :4002<br/>POST /orders<br/>POST /orders/graphql-demo"]
   O -->|"REST (default)"| U
   O -.->|"GraphQL (demo)"| U
 ```
 
-There are two kinds of traffic. Service to service: OrdersService calls UsersService before it creates an order. Client to backend: the gateway receives GraphQL queries and calls both services over REST.
+There are two kinds of traffic. Service to service: OrdersService calls UsersService before it creates an order. Client to backend: the gateway accepts GraphQL queries on /graphql and REST calls on /api, and calls both services over REST.
 
 ## Project structure
 
@@ -23,11 +23,12 @@ The solution `GraphQL POC.slnx` holds three ASP.NET Core projects. Each uses the
 
 ```text
 GraphQL POC/                      Gateway project (port 4000)
-├─ Program.cs                     startup: HTTP clients, GraphQL server
+├─ Program.cs                     startup: HTTP clients, REST controllers, GraphQL server
 ├─ GraphQL/                       Query, Mutation, UserExtensions, OrderExtensions,
 │                                 GraphQLErrorFilter, GraphQLSetup (limits)
 ├─ Services/                      UsersApi, OrdersApi, HttpClientExtensions (REST clients)
-├─ Models/ Exceptions/ Options/ Controllers/HealthController
+├─ Controllers/                   UsersController, OrdersController (REST /api), HealthController
+├─ Middleware/ Models/ Exceptions/ Options/
 ├─ GraphQL POC.http               ready-made test requests
 ├─ UsersService/                  port 4001
 │  ├─ Controllers/UsersController   REST: GET /users, GET /users/{id}
@@ -46,7 +47,7 @@ GraphQL POC/                      Gateway project (port 4000)
 | --- | --- | --- |
 | `UsersController` | UsersService | REST endpoints for users; throws `NotFoundException` for unknown ids |
 | `Query` | UsersService | GraphQL resolvers `user(id)` and `users`, using the same `IUserService` as the controller |
-| `UserService` | UsersService | Holds the users list (Ashen Perera, Nimali Silva) |
+| `UserService` | UsersService | Holds the users list (John Doe, Nimali Silva) |
 | `OrdersController` | OrdersService | Receives order requests and passes the lookup mode (REST or GraphQL) to `OrderService` |
 | `OrderService` | OrdersService | Looks up the user through `UsersClient`, then saves the order |
 | `UsersClient` | OrdersService | Typed `HttpClient` with two methods: `GetUserViaRestAsync` and `GetUserViaGraphQLAsync` |
@@ -56,6 +57,7 @@ GraphQL POC/                      Gateway project (port 4000)
 | `UsersApi`, `OrdersApi` | Gateway | Typed REST clients for the two services |
 | `GlobalExceptionHandler` | Users/Orders | Turns exceptions into ProblemDetails responses |
 | `GraphQLErrorFilter` | Gateway, UsersService | Turns exceptions into GraphQL errors with a code |
+| `UsersController`, `OrdersController` | Gateway | REST endpoints for clients under `/api`, using the same `UsersApi` and `OrdersApi` as the GraphQL resolvers |
 
 ## Flow 1: create an order with a REST user lookup
 
@@ -138,7 +140,7 @@ sequenceDiagram
 5. Hot Chocolate keeps only the fields the client asked for and returns one response:
 
    ```json
-   { "data": { "user": { "name": "Ashen Perera", "email": "ashen@example.com",
+   { "data": { "user": { "name": "John Doe", "email": "john@example.com",
      "orders": [ { "id": "101", "item": "Laptop", "total": 1200 }, { "id": "102", "item": "Mouse", "total": 25 } ] } } }
    ```
 
@@ -157,6 +159,32 @@ mutation { createOrder(userId: 2, item: "Monitor", total: 300) { id item user { 
 5. The client receives `{ "data": { "createOrder": { "id": "104", "item": "Monitor", "user": { "name": "Nimali Silva" } } } }`.
 
 If OrdersService rejects the order (for example user 99), it returns `400` with code `USER_NOT_FOUND`. `OrdersApi` turns that into a `RequestRejectedException`, and `GraphQLErrorFilter` returns it to the client as a GraphQL error with `extensions.code = "USER_NOT_FOUND"`.
+
+## Flow 5: REST calls through the gateway
+
+The gateway also accepts plain REST under `/api`. Its controllers use the same `UsersApi` and `OrdersApi` clients as the GraphQL resolvers, so both styles return the same data; the difference is who decides the response shape.
+
+| Client call | Gateway calls | Result |
+| --- | --- | --- |
+| `GET /api/users/1` | `GET /users/1` on UsersService | The user |
+| `GET /api/users/1/with-orders` | `GET /users/1` and `GET /orders?userId=1`, in parallel | The user with their orders, fixed shape |
+| `GET /api/orders/103` | `GET /orders/103` on OrdersService | The order |
+| `POST /api/orders` | `POST /orders` on OrdersService, which checks the user | 201 with the new order |
+
+`GET /api/users/1/with-orders` returns the same data as the Flow 3 query:
+
+```json
+{ "id": 1, "name": "John Doe", "email": "john@example.com",
+  "orders": [ { "id": 101, "userId": 1, "item": "Laptop", "total": 1200 }, { "id": 102, "userId": 1, "item": "Mouse", "total": 25 } ] }
+```
+
+| | GraphQL (`POST /graphql`) | REST (`/api/*`) |
+| --- | --- | --- |
+| Response shape | Chosen by the client in the query | Fixed by the endpoint |
+| Calls to the services | Only for the fields asked for; user first, then orders | Both services called in parallel |
+| Errors | HTTP 200 with an `errors` array | HTTP status code with ProblemDetails |
+| Caching | Hard, because requests are POST | Standard HTTP caching for GET |
+| Best for | Screens that need different combinations of fields | Simple reads, writes and fixed views |
 
 ## Error handling flow
 
@@ -182,6 +210,10 @@ Controllers and services never build error responses themselves. They throw a ty
 2. Hot Chocolate catches exceptions thrown in resolvers and passes each error to `GraphQLErrorFilter`.
 3. The filter sets the message and `extensions.code` (`USER_NOT_FOUND`, `BAD_REQUEST`, `DOWNSTREAM_UNAVAILABLE`, or `INTERNAL_ERROR` for anything unknown) and removes internal details.
 4. The client still gets HTTP 200 with any data that did load, plus an `errors` array.
+
+**In the gateway (REST, `/api/*`)**
+
+The gateway's REST endpoints have their own `GlobalExceptionHandler`. The same two exception types become ProblemDetails responses: 400 with the service's code (for example `USER_NOT_FOUND`) or 502 `DOWNSTREAM_UNAVAILABLE`. An unknown user or order id becomes 404 `NOT_FOUND`.
 
 Example: if UsersService is stopped and a client creates an order through the gateway, OrdersService returns 502 ("UsersService is unreachable"), and the gateway passes that on as a GraphQL error with code `DOWNSTREAM_UNAVAILABLE`. The failure is reported two hops away from where it happened.
 
@@ -214,5 +246,6 @@ To see a query's cost, send it with the header `GraphQL-Cost: report`. To watch 
 | 11–13 | Client queries and a mutation through the gateway |
 | 14–16 | GraphQL errors: unknown user, invalid input, OrdersService stopped |
 | 17–20 | Depth limit (5 allowed, 6 rejected) and cost report |
+| 21–26 | REST calls through the gateway: user, user with orders, order, create, errors |
 
-**Status:** Flow 1, the REST error handling in both services, and the gateway's REST clients have been run and pass. The GraphQL parts (UsersService `/graphql`, the gateway's GraphQL server, and the limits) are written but not yet compiled; the first build on a developer machine downloads Hot Chocolate from NuGet.
+**Status:** Flow 1, the REST error handling in both services, and the gateway's REST endpoints and clients have been run and pass. The GraphQL parts (UsersService `/graphql`, the gateway's GraphQL server, and the limits) are written but not yet compiled; the first build on a developer machine downloads Hot Chocolate from NuGet.

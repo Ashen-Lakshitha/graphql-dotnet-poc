@@ -1,8 +1,8 @@
 # GraphQL POC: inter-service communication with REST (GraphQL)
 
 ```
-Client --GraphQL--> Gateway (this project) :4000 --REST--> UsersService  :4001
-                                                   \--REST--> OrdersService :4002
+Client --GraphQL (/graphql)--> Gateway (this project) :4000 --REST--> UsersService  :4001
+Client --REST (/api/*)-------->                              \--REST--> OrdersService :4002
 
 OrdersService :4002 --REST    (POST /orders)              --> UsersService :4001/users/{id}
 OrdersService :4002 --GraphQL (POST /orders/graphql-demo) --> UsersService :4001/graphql
@@ -14,6 +14,19 @@ REST is the recommended default between services; the GraphQL endpoint is for de
 Visual Studio: Configure Startup Projects -> Multiple -> start GraphQL POC, UsersService, OrdersService.
 Or three terminals: `dotnet run --project UsersService`, `dotnet run --project OrdersService`,
 `dotnet run --project "GraphQL POC.csproj"`. Then send the requests in `GraphQL POC.http`.
+
+## Gateway: GraphQL and REST for clients
+The gateway accepts both styles. Both use the same REST clients (`UsersApi`, `OrdersApi`) to reach the services.
+
+| Client wants | Call |
+| --- | --- |
+| Combined data with chosen fields | `POST /graphql` |
+| A user | `GET /api/users/{id}` |
+| A user with orders (fixed shape) | `GET /api/users/{id}/with-orders` |
+| An order / all orders | `GET /api/orders/{id}`, `GET /api/orders` |
+| Create an order | `POST /api/orders` |
+
+REST errors from the gateway are ProblemDetails (404 `NOT_FOUND`, 400 with the service's code, 502 `DOWNSTREAM_UNAVAILABLE`).
 
 ## Exception handling
 - REST (UsersService, OrdersService): `Middleware/GlobalExceptionHandler` (IExceptionHandler) turns

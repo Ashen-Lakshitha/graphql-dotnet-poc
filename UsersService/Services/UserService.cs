@@ -7,7 +7,7 @@ public class UserService : IUserService
 {
     private readonly List<User> _users =
     [
-        new(1, "Ashen Perera", "ashen@example.com"),
+        new(1, "John Doe", "john@example.com"),
         new(2, "Nimali Silva", "nimali@example.com"),
     ];
 

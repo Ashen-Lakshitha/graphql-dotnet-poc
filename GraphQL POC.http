@@ -126,3 +126,30 @@ POST {{gateway}}/graphql
 Content-Type: application/json
 
 { "query": "{ users { name orders { item user { name } } } }" }
+
+### =================== Client -> Gateway (REST) ===================
+### The gateway also serves REST under /api, using the same REST clients as the GraphQL resolvers.
+
+### 21. User by id (REST through the gateway)
+GET {{gateway}}/api/users/1
+
+### 22. User with orders: the REST equivalent of request 11 (fixed shape, both services called in parallel)
+GET {{gateway}}/api/users/1/with-orders
+
+### 23. Order by id
+GET {{gateway}}/api/orders/103
+
+### 24. Create an order through the gateway (REST) -> 201
+POST {{gateway}}/api/orders
+Content-Type: application/json
+
+{ "userId": 2, "item": "Monitor", "total": 300 }
+
+### 25. Unknown user through the gateway (REST) -> 400 USER_NOT_FOUND
+POST {{gateway}}/api/orders
+Content-Type: application/json
+
+{ "userId": 99, "item": "X", "total": 1 }
+
+### 26. Not found -> 404 NOT_FOUND
+GET {{gateway}}/api/users/99

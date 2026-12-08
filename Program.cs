@@ -1,4 +1,5 @@
 using GraphQL_POC.GraphQL;
+using GraphQL_POC.Middleware;
 using GraphQL_POC.Services;
 
 namespace GraphQL_POC;
@@ -9,8 +10,12 @@ public class Program
     {
         var builder = WebApplication.CreateBuilder(args);
 
-        builder.Services.AddControllers();
-        builder.Services.AddProblemDetails(); // REST errors (e.g. /health) as ProblemDetails
+        builder.Services.AddControllers(); // REST: /api/users, /api/orders, /health
+
+        // REST errors as ProblemDetails (GraphQL errors go through GraphQLErrorFilter instead)
+        builder.Services.AddProblemDetails(o => o.CustomizeProblemDetails = ctx =>
+            ctx.ProblemDetails.Extensions["traceId"] = ctx.HttpContext.TraceIdentifier);
+        builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
         // typed REST clients: Gateway -> UsersService / OrdersService, with a timeout
         var timeout = TimeSpan.FromSeconds(builder.Configuration.GetValue("Downstream:TimeoutSeconds", 5));
@@ -31,7 +36,7 @@ public class Program
 
         app.UseExceptionHandler();
         app.UseStatusCodePages();
-        app.MapControllers(); // /health
+        app.MapControllers(); // REST: /api/users, /api/orders, /health
         app.MapGraphQL();     // /graphql
 
         app.Run();
