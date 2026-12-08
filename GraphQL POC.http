@@ -1,0 +1,128 @@
+@gateway = http://localhost:4000
+@orders  = http://localhost:4002
+@users   = http://localhost:4001
+
+### =================== Service-to-service (OrdersService -> UsersService) ===================
+
+### 1. REST between services (recommended default) -> 201
+POST {{orders}}/orders
+Content-Type: application/json
+
+{ "userId": 1, "item": "Monitor", "total": 300 }
+
+### 2. GraphQL between services (demo endpoint) -> 201
+POST {{orders}}/orders/graphql-demo
+Content-Type: application/json
+
+{ "userId": 2, "item": "Webcam", "total": 60 }
+
+### 3. Unknown user (REST) -> 400 ProblemDetails, code USER_NOT_FOUND
+POST {{orders}}/orders
+Content-Type: application/json
+
+{ "userId": 99, "item": "X", "total": 1 }
+
+### 4. Unknown user (GraphQL) -> 400 ProblemDetails, code USER_NOT_FOUND
+POST {{orders}}/orders/graphql-demo
+Content-Type: application/json
+
+{ "userId": 99, "item": "X", "total": 1 }
+
+### =================== Exception handling (REST) ===================
+
+### 5. Validation error -> 400 with an "errors" object per field
+POST {{orders}}/orders
+Content-Type: application/json
+
+{ "userId": 0, "item": "", "total": -5 }
+
+### 6. Order not found -> 404 ProblemDetails, code NOT_FOUND
+GET {{orders}}/orders/999
+
+### 7. User not found -> 404 ProblemDetails, code NOT_FOUND
+GET {{users}}/users/99
+
+### 8. Downstream failure: STOP UsersService first, then send -> 502, code DOWNSTREAM_UNAVAILABLE
+POST {{orders}}/orders
+Content-Type: application/json
+
+{ "userId": 1, "item": "Monitor", "total": 300 }
+
+### =================== UsersService directly ===================
+
+### 9. REST
+GET {{users}}/users/1
+
+### 10. GraphQL
+POST {{users}}/graphql
+Content-Type: application/json
+
+{ "query": "{ user(id: 1) { id name email } }" }
+
+### =================== Client -> Gateway (GraphQL) ===================
+
+### 11. User with their orders
+POST {{gateway}}/graphql
+Content-Type: application/json
+
+{ "query": "{ user(id: 1) { name email orders { id item total } } }" }
+
+### 12. Order with its user
+POST {{gateway}}/graphql
+Content-Type: application/json
+
+{ "query": "{ order(id: 103) { item total user { name } } }" }
+
+### 13. Mutation through the gateway -> new order
+POST {{gateway}}/graphql
+Content-Type: application/json
+
+{ "query": "mutation { createOrder(userId: 2, item: \"Monitor\", total: 300) { id item user { name } } }" }
+
+### =================== Exception handling (GraphQL) ===================
+
+### 14. Unknown user -> errors[0].extensions.code = USER_NOT_FOUND
+POST {{gateway}}/graphql
+Content-Type: application/json
+
+{ "query": "mutation { createOrder(userId: 99, item: \"X\", total: 1) { id } }" }
+
+### 15. Invalid input -> errors[0].extensions.code = BAD_REQUEST, field messages joined
+POST {{gateway}}/graphql
+Content-Type: application/json
+
+{ "query": "mutation { createOrder(userId: 1, item: \"\", total: -5) { id } }" }
+
+### 16. Downstream failure: STOP OrdersService first -> code DOWNSTREAM_UNAVAILABLE, extensions.service = OrdersService
+POST {{gateway}}/graphql
+Content-Type: application/json
+
+{ "query": "{ orders { id item } }" }
+
+### =================== Depth and complexity limits ===================
+
+### 17. Depth 5 (at the limit) -> allowed
+POST {{gateway}}/graphql
+Content-Type: application/json
+
+{ "query": "{ user(id: 1) { orders { user { orders { id } } } } }" }
+
+### 18. Depth 6 (over MaxExecutionDepth = 5) -> rejected before any resolver runs
+POST {{gateway}}/graphql
+Content-Type: application/json
+
+{ "query": "{ user(id: 1) { orders { user { orders { user { name } } } } } }" }
+
+### 19. Cost report: the GraphQL-Cost header asks Hot Chocolate to return the computed cost
+POST {{gateway}}/graphql
+Content-Type: application/json
+GraphQL-Cost: report
+
+{ "query": "{ users { name orders { item user { name } } } }" }
+
+### 20. Cost limit: lower GraphQLSecurity:MaxFieldCost in appsettings.json (e.g. to 50),
+###     restart the gateway, then send this -> rejected for exceeding the field cost
+POST {{gateway}}/graphql
+Content-Type: application/json
+
+{ "query": "{ users { name orders { item user { name } } } }" }

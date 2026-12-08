@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="GraphQL POC.csproj" />
+  <Project Path="UsersService/UsersService.csproj" />
+  <Project Path="OrdersService/OrdersService.csproj" />
+</Solution>
